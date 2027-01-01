@@ -16,6 +16,11 @@ spring:
     console:
       enabled: false  # H2 not used in production
 
+  # PostgreSQL needs its own migration scripts: db/migration is written for H2
+  # (AUTO_INCREMENT, DOUBLE), which PostgreSQL rejects.
+  flyway:
+    locations: classpath:db/migration-postgresql
+
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/weatherspring}
     driver-class-name: org.postgresql.Driver
