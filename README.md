@@ -258,7 +258,7 @@ docker rm weather-service
 
 ### Kubernetes (Minikube)
 
-Best for: Production-like environment, autoscaling, high availability
+Best for: a production-like local environment. The default chart runs one pod with the embedded H2 database; see *Two deployment modes* below for running several pods.
 
 #### Prerequisites
 
@@ -365,16 +365,44 @@ The Helm chart includes:
 
 | Feature | Description |
 |---------|-------------|
-| **Autoscaling (HPA)** | 2-5 replicas based on 80% CPU usage |
+| **Autoscaling (HPA)** | 2-5 replicas at 70% CPU (PostgreSQL mode only) |
 | **Health Probes** | Startup, liveness, readiness checks |
-| **Persistent Storage** | Optional 1Gi PVC for H2 database |
+| **Persistent Storage** | 1Gi PVC for the H2 database (H2 mode) |
 | **Network Policy** | Restricts ingress/egress traffic |
-| **Pod Disruption Budget** | Ensures high availability during updates |
+| **Pod Disruption Budget** | Keeps a pod running during node drains (PostgreSQL mode) |
 | **Security Context** | Non-root user, read-only filesystem |
 | **Prometheus Metrics** | ServiceMonitor for automatic scraping |
 | **Resource Limits** | Memory: 512Mi-1Gi, CPU: 250m-1000m |
 
-**Configuration:**
+#### Two deployment modes
+
+| | H2 (default `values.yaml`) | PostgreSQL (`values-production.yaml`) |
+|---|---|---|
+| Database | Embedded H2 file on a ReadWriteOnce PVC | External PostgreSQL you provide |
+| Pods | Exactly 1 | 2–5 (HPA) |
+| Upgrade strategy | `Recreate` (short downtime) | `RollingUpdate` (no downtime) |
+| Pod Disruption Budget | Off | `minAvailable: 1` |
+| Flyway scripts | `db/migration` | `db/migration-postgresql` |
+
+H2 in file mode locks its database file, and the volume can be mounted by one node only, so a second pod
+(an extra replica, an autoscaled pod, or the new pod of a rolling update) cannot open the database.
+The chart refuses to render those combinations (`templates/validate.yaml`).
+
+To run several pods, point the chart at a PostgreSQL database (with `DB_USER` and `DB_PASSWORD` set in your shell):
+
+```bash
+helm install weatherspring helm/weatherspring -f helm/weatherspring/values-production.yaml \
+  --set database.postgresql.url=jdbc:postgresql://db.example.com:5432/weatherspring \
+  --set secrets.database.username="$DB_USER" \
+  --set secrets.database.password="$DB_PASSWORD" \
+  --set secrets.weatherApiKey=your-api-key-here
+```
+
+With several pods, each pod keeps its own Caffeine cache. Evicting an entry on one pod does not evict it on
+the others, so another pod can serve the old value until its TTL expires. Keep the TTLs short or use a
+shared cache (for example Redis) for data that must agree across pods.
+
+**Other configuration:**
 
 ```bash
 # Custom resource limits
@@ -382,14 +410,15 @@ helm install weatherspring helm/weatherspring \
   --set resources.requests.memory=1Gi \
   --set resources.limits.memory=2Gi
 
-# Enable persistence
+# Bigger H2 volume
 helm install weatherspring helm/weatherspring \
-  --set persistence.enabled=true \
   --set persistence.size=5Gi
 
-# Enable autoscaling
-helm install weatherspring helm/weatherspring \
-  --set autoscaling.enabled=true \
+# PostgreSQL mode with more pods
+helm install weatherspring helm/weatherspring -f helm/weatherspring/values-production.yaml \
+  --set database.postgresql.url=jdbc:postgresql://db.example.com:5432/weatherspring \
+  --set secrets.database.username="$DB_USER" --set secrets.database.password="$DB_PASSWORD" \
+  --set secrets.weatherApiKey=your-api-key-here \
   --set autoscaling.minReplicas=3 \
   --set autoscaling.maxReplicas=10
 ```
@@ -918,6 +947,7 @@ weather-service/
 │   ├── Chart.yaml
 │   ├── values.yaml            # Default configuration
 │   ├── values-minikube-windows.yaml  # Minikube settings
+│   ├── values-production.yaml        # PostgreSQL, 2-5 pods
 │   └── templates/             # K8s resource templates
 │       ├── deployment.yaml
 │       ├── service.yaml
