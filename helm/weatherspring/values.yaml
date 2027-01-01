@@ -1,6 +1,15 @@
 # Default values for weatherspring
-# This is a YAML-formatted file optimized for production deployment but works on Minikube
-# Declare variables to be passed into your templates.
+# The defaults run ONE pod with an embedded H2 database on a PersistentVolume.
+# That is the right shape for Minikube, demos and a single small instance.
+#
+# H2 in file mode locks its database file and the volume is ReadWriteOnce, so only one
+# pod can ever open it. More than one replica, autoscaling or a RollingUpdate (which
+# starts the new pod before the old one stops) needs a shared database instead:
+#   helm install weatherspring ./helm/weatherspring -f helm/weatherspring/values-production.yaml \
+#     --set database.postgresql.url=jdbc:postgresql://<host>:5432/weatherspring \
+#     --set secrets.database.username=<user> --set secrets.database.password=<password> \
+#     --set secrets.weatherApiKey=<key>
+# The chart refuses to render H2 with more than one replica (templates/validate.yaml).
 
 ## Application metadata
 application:
@@ -103,9 +112,21 @@ resources:
     cpu: 500m
     memory: 512Mi
 
+## Database
+database:
+  # h2: embedded file database on the PVC below. Single replica only.
+  # postgresql: external shared database. Safe for 2+ replicas and autoscaling.
+  type: h2
+  postgresql:
+    # JDBC URL of an existing PostgreSQL database (required when type=postgresql)
+    url: ""
+    # Port the NetworkPolicy opens for egress to the database
+    port: 5432
+
 ## Horizontal Pod Autoscaler configuration
+## Off by default: autoscaling needs database.type=postgresql (see values-production.yaml)
 autoscaling:
-  enabled: true
+  enabled: false
   minReplicas: 2
   maxReplicas: 5
   targetCPUUtilizationPercentage: 70
@@ -134,11 +155,13 @@ autoscaling:
       selectPolicy: Max
 
 ## Manual replica count (only used if autoscaling.enabled=false)
-replicaCount: 2
+## Must stay 1 with database.type=h2
+replicaCount: 1
 
 ## Pod Disruption Budget
+## Off by default: with a single pod, minAvailable: 1 would block every node drain
 podDisruptionBudget:
-  enabled: true
+  enabled: false
   minAvailable: 1
   # maxUnavailable: 1  # Alternative to minAvailable
 
@@ -157,7 +180,7 @@ networkPolicy:
   # Additional egress rules (default allows DNS and HTTPS)
   extraEgressRules: []
 
-## Persistence configuration for H2 database
+## Persistence configuration for H2 database (database.type=h2 only)
 persistence:
   enabled: true
   # Storage class for PVC (use "standard" for Minikube, customize for production)
@@ -309,10 +332,10 @@ secrets:
   # Or use external secret management (Sealed Secrets, External Secrets Operator, etc.)
   weatherApiKey: ""
 
-  # Database credentials for H2
+  # Database credentials (H2 defaults; set real ones for PostgreSQL)
   database:
     username: "sa"
-    password: ""  # Empty password for H2
+    password: ""  # Empty password for H2; required for PostgreSQL
 
 ## Java Virtual Machine options
 javaOpts:
@@ -386,11 +409,10 @@ nodeSelector: {}
 tolerations: []
 
 ## Deployment strategy
+## Recreate stops the old pod before starting the new one, so two pods never fight over the
+## H2 file lock. values-production.yaml switches to RollingUpdate for PostgreSQL.
 strategy:
-  type: RollingUpdate
-  rollingUpdate:
-    maxSurge: 1
-    maxUnavailable: 0
+  type: Recreate
 
 ## Deployment configuration
 # Number of old ReplicaSets to retain for rollback
