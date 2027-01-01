@@ -66,6 +66,12 @@ spec:
       - protocol: TCP
         port: 9411
     {{- end }}
+    {{- if eq .Values.database.type "postgresql" }}
+    # Allow traffic to the PostgreSQL database
+    - ports:
+      - protocol: TCP
+        port: {{ .Values.database.postgresql.port }}
+    {{- end }}
     {{- with .Values.networkPolicy.extraEgressRules }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

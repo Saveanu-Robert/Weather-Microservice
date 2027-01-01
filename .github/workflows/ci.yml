@@ -112,3 +112,47 @@ jobs:
       with:
         name: weather-service-jar
         path: target/weather-service-*.jar
+
+  helm:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Helm
+      uses: azure/setup-helm@v4
+
+    - name: Render the chart in every mode and check the guard rails
+      run: bash scripts/test-helm.sh
+
+  postgres-migration:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: weatherspring
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Apply the PostgreSQL migrations
+      env:
+        PGPASSWORD: postgres
+      run: |
+        for f in src/main/resources/db/migration-postgresql/V*.sql; do
+          echo "Applying $f"
+          psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d weatherspring -f "$f"
+        done
+        psql -h localhost -U postgres -d weatherspring -c '\dt'

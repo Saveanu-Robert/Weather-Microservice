@@ -1,0 +1,58 @@
+# Production values: several pods sharing one external PostgreSQL database
+#
+# The default values.yaml runs a single pod with an embedded H2 file database, which only
+# one pod can open. This file switches to PostgreSQL so the service can run 2+ replicas,
+# autoscale and roll out updates without downtime.
+#
+# You provide the database (a managed service such as RDS / Cloud SQL / Azure Database,
+# or an operator such as CloudNativePG). Flyway creates the schema on first start from
+# src/main/resources/db/migration-postgresql.
+#
+# Usage:
+#   helm install weatherspring ./helm/weatherspring -f helm/weatherspring/values-production.yaml \
+#     --set database.postgresql.url=jdbc:postgresql://<host>:5432/weatherspring \
+#     --set secrets.database.username=<user> \
+#     --set secrets.database.password=<password> \
+#     --set secrets.weatherApiKey=<key>
+#
+# Caching note: Caffeine caches live inside each pod. Evicting an entry on one pod does not
+# evict it on the others, so after a write another pod can serve the old value until its
+# TTL expires (config.cache / config.weather.api.cache). Keep those TTLs short, or move the
+# caches that must agree across pods to a shared cache such as Redis.
+
+database:
+  type: postgresql
+  postgresql:
+    url: ""        # required: jdbc:postgresql://<host>:5432/weatherspring
+    port: 5432     # opened for egress by the NetworkPolicy
+
+secrets:
+  database:
+    username: ""   # required
+    password: ""   # required
+
+## The H2 volume is not used with PostgreSQL
+persistence:
+  enabled: false
+
+## At least 2 pods, scaled up to 5 on CPU
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70
+
+## Used only if you turn autoscaling off
+replicaCount: 2
+
+## Start the new pod before stopping an old one: no downtime during upgrades
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+
+## Keep at least one pod running during node drains
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1

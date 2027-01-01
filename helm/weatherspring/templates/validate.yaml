@@ -1,0 +1,30 @@
+{{- /*
+Guard rails: refuse combinations that cannot work.
+H2 in file mode locks its database file and the PVC is ReadWriteOnce, so exactly one pod
+may run. Anything that starts a second pod (replicas, autoscaling, a RollingUpdate surge)
+needs database.type=postgresql.
+*/ -}}
+{{- $db := .Values.database.type -}}
+{{- if eq $db "h2" -}}
+{{- if .Values.autoscaling.enabled -}}
+{{- fail "database.type=h2 cannot autoscale: only one pod can open the H2 file. Use -f values-production.yaml (PostgreSQL) or set autoscaling.enabled=false." -}}
+{{- end -}}
+{{- if gt (int .Values.replicaCount) 1 -}}
+{{- fail "database.type=h2 supports replicaCount=1 only: only one pod can open the H2 file. Use -f values-production.yaml (PostgreSQL) for more replicas." -}}
+{{- end -}}
+{{- if ne .Values.strategy.type "Recreate" -}}
+{{- fail "database.type=h2 needs strategy.type=Recreate: a RollingUpdate starts the new pod while the old one still holds the H2 file lock." -}}
+{{- end -}}
+{{- else if eq $db "postgresql" -}}
+{{- if not .Values.database.postgresql.url -}}
+{{- fail "database.type=postgresql needs database.postgresql.url (for example jdbc:postgresql://postgres:5432/weatherspring)." -}}
+{{- end -}}
+{{- if not .Values.secrets.database.password -}}
+{{- fail "database.type=postgresql needs secrets.database.password." -}}
+{{- end -}}
+{{- if .Values.persistence.enabled -}}
+{{- fail "database.type=postgresql does not use the H2 volume: set persistence.enabled=false (values-production.yaml does)." -}}
+{{- end -}}
+{{- else -}}
+{{- fail (printf "database.type must be h2 or postgresql, got %q" $db) -}}
+{{- end -}}
