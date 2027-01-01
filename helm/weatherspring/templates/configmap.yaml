@@ -19,20 +19,37 @@ data:
         properties:
           hibernate:
             format_sql: false
+            {{- if eq .Values.database.type "postgresql" }}
+            dialect: org.hibernate.dialect.PostgreSQLDialect
+            {{- else }}
             dialect: org.hibernate.dialect.H2Dialect
+            {{- end }}
+      {{- if eq .Values.database.type "h2" }}
       h2:
         console:
           enabled: {{ .Values.config.spring.h2.console.enabled }}
           path: /h2-console
           settings:
             web-allow-others: false
+      {{- end }}
       flyway:
         enabled: {{ .Values.config.spring.flyway.enabled }}
         baseline-on-migrate: {{ .Values.config.spring.flyway.baselineOnMigrate }}
+        {{- if eq .Values.database.type "postgresql" }}
+        locations: classpath:db/migration-postgresql
+        {{- else }}
         locations: {{ .Values.config.spring.flyway.locations }}
+        {{- end }}
       datasource:
+        {{- if eq .Values.database.type "postgresql" }}
+        url: {{ .Values.database.postgresql.url | quote }}
+        driver-class-name: org.postgresql.Driver
+        username: ${DATABASE_USERNAME}
+        password: ${DATABASE_PASSWORD}
+        {{- else }}
         url: jdbc:h2:file:{{ .Values.persistence.mountPath }}/weatherdb
         driver-class-name: org.h2.Driver
+        {{- end }}
       cache:
         type: {{ .Values.config.cache.type }}
         caffeine:
